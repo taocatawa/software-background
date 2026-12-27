@@ -1,5 +1,7 @@
 # 软件后台
 
+最近更新：1.1.1（界面细则）。源码在 `main`，安装包在 [Release apk-v1.1.1](https://github.com/taocatawa/software-background/releases/tag/apk-v1.1.1)。
+
 依赖 Shizuku 的 Android 后台应用管理器。列出正在运行的用户应用，可逐个结束，也可一键清理；同时提供通知栏操作按钮和快速设置磁贴。
 
 1.1.0 起，界面使用 [LiquidDroid](https://github.com/NiladriHazra/LiquidDroid) 0.3.0 的液态玻璃控件（Dock、分段、按钮、开关、滑杆和玻璃面板）。清理仍然只调用 `am force-stop`，不清除数据、不卸载应用。
