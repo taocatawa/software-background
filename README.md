@@ -6,7 +6,7 @@
 
 ## 下载
 
-- APK：[软件后台 1.1.0（versionCode 4）](https://github.com/taocatawa/software-background/releases/tag/apk-v1.1.0)
+- APK：[软件后台 1.1.1（versionCode 5）](https://github.com/taocatawa/software-background/releases/tag/apk-v1.1.1)
 - 仅 **arm64**、**Android 12（API 31）及以上**。LiquidDroid 的玻璃渲染库只提供 arm64。
 - 此 APK 为可调试的本地签名测试构建。若已安装 1.0.2 且签名不同，需要先卸载再安装。
 

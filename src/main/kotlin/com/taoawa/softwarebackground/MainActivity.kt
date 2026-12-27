@@ -11,12 +11,42 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.zIndex
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,7 +54,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,10 +100,18 @@ import rikka.shizuku.Shizuku
 
 private enum class Page { Apps, Quick, About }
 
-private val Ok = Color(0xFF6DDCAE)
-private val Bad = Color(0xFFFF8F94)
+private val Ok = Color(0xFF8EE0C2)
+private val Bad = Color(0xFFFFB4B4)
+private val Ink = Color.White.copy(alpha = 0.94f)
+private val InkSecondary = Color(0xA3EBEBF5)
+private val EaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+private val EaseIn = CubicBezierEasing(0.42f, 0f, 1f, 1f)
+private val ExpoOut = Easing { t -> if (t >= 1f) 1f else 1f - 2f.pow(-10f * t) }
 
 class MainActivity : ComponentActivity() {
+    private var toastToken by mutableIntStateOf(0)
+    private var toastText by mutableStateOf("")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NotificationHelper.ensureChannel(this)
@@ -80,7 +119,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        runOnUiThread {
+            toastToken += 1
+            toastText = message
+        }
     }
 
     private fun openShizuku() {
@@ -92,7 +134,7 @@ class MainActivity : ComponentActivity() {
             }
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
         } catch (_: Exception) {
-            toast("无法打开 Shizuku 页面")
+            toast("无法打开 Shizuku")
         }
     }
 
@@ -100,7 +142,7 @@ class MainActivity : ComponentActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://in.taoawa.me")))
         } catch (_: Exception) {
-            toast("没有可用的浏览器打开网站")
+            toast("没有可用的浏览器")
         }
     }
 
@@ -114,9 +156,9 @@ class MainActivity : ComponentActivity() {
                     getString(R.string.tile_label),
                     Icon.createWithResource(this, R.drawable.ic_tile_clean),
                     mainExecutor,
-                ) { toast("已向系统请求添加磁贴；请在系统提示中确认") }
+                ) { toast("已请求添加磁贴") }
             } catch (_: RuntimeException) {
-                toast("无法弹出磁贴添加提示，请从通知栏编辑快速设置并手动添加“清理后台”")
+                toast("请在快速设置里手动添加")
             }
         } else {
             AlertDialog.Builder(this)
@@ -133,13 +175,16 @@ class MainActivity : ComponentActivity() {
         var filter by rememberSaveable { mutableStateOf("all") }
         var query by rememberSaveable { mutableStateOf("") }
         var showSearch by rememberSaveable { mutableStateOf(false) }
-        var diffusion by rememberSaveable { mutableFloatStateOf(0.55f) }
+        var diffusion by rememberSaveable { mutableFloatStateOf(0.32f) }
         var haptics by rememberSaveable { mutableStateOf(true) }
         var connectedTick by remember { mutableIntStateOf(0) }
         var entries by remember { mutableStateOf<List<BackgroundApps.Entry>>(emptyList()) }
         var error by remember { mutableStateOf<String?>(null) }
         var loading by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
+        var dismissing by remember { mutableStateOf(false) }
+        var peeling by remember { mutableStateOf(setOf<String>()) }
+        var introduced by remember { mutableStateOf(setOf<String>()) }
         var notif by rememberSaveable { mutableStateOf(false) }
 
         val notifPermission = rememberLauncherForActivityResult(
@@ -147,13 +192,13 @@ class MainActivity : ComponentActivity() {
         ) { granted ->
             if (granted && NotificationHelper.showShortcut(this)) {
                 notif = true
-                toast("通知栏快捷清理已开启")
+                toast("通知栏快捷已开启")
             } else if (!granted) {
                 notif = false
-                toast("未开启通知权限；仍可添加快速设置磁贴")
+                toast("未开启通知权限")
             } else {
                 notif = false
-                toast("无法创建通知栏快捷操作")
+                toast("无法创建通知")
             }
         }
 
@@ -161,33 +206,45 @@ class MainActivity : ComponentActivity() {
             if (loading) return
             loading = true
             error = null
+            val previous = entries
             BackgroundApps.load(this) { loaded, failure ->
                 loading = false
-                entries = loaded
-                error = failure?.trim()?.takeIf { it.isNotEmpty() }
+                val message = failure?.trim()?.takeIf { it.isNotEmpty() }
+                if (message != null && loaded.isEmpty() && previous.isNotEmpty()) {
+                    entries = previous
+                    error = message
+                } else {
+                    entries = loaded
+                    error = message
+                }
             }
         }
 
         fun clearOne(entry: BackgroundApps.Entry) {
-            if (busy) return
+            if (busy || dismissing || entry.packageName in peeling) return
             busy = true
             BackgroundApps.clearOne(this, entry) { result ->
                 busy = false
-                toast(if (result.ok) "已结束「${entry.label}」" else nonempty(result.error, result.stderr, "清理失败"))
-                refresh()
+                if (result.ok) {
+                    toast("已结束「${entry.label}」")
+                    peeling = peeling + entry.packageName
+                } else {
+                    toast(shortStatus(nonempty(result.error, result.stderr, "清理失败")))
+                }
             }
         }
 
         fun clearAll() {
-            if (busy || entries.isEmpty()) return
+            if (busy || dismissing || entries.isEmpty()) return
             busy = true
             BackgroundApps.clearAll(this) { result ->
                 busy = false
-                toast(
-                    if (result.ok) firstLine(result.stdout)
-                    else nonempty(result.error, result.stderr, "请检查 Shizuku 是否正在运行并已授权"),
-                )
-                refresh()
+                if (result.ok) {
+                    toast(shortStatus(firstLine(result.stdout)))
+                    dismissing = true
+                } else {
+                    toast(shortStatus(nonempty(result.error, result.stderr, "清理失败")))
+                }
             }
         }
 
@@ -204,7 +261,7 @@ class MainActivity : ComponentActivity() {
                         toast("Shizuku 已授权")
                         refresh()
                     } else {
-                        toast("未授予 Shizuku 权限")
+                        toast("未授予权限")
                     }
                 }
             }
@@ -219,6 +276,13 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(Unit) { refresh() }
+        LaunchedEffect(dismissing) {
+            if (!dismissing) return@LaunchedEffect
+            delay(170)
+            entries = emptyList()
+            dismissing = false
+            refresh()
+        }
 
         val available = remember(connectedTick) { ShizukuRunner.binderAvailable() }
         val permitted = remember(connectedTick) { ShizukuRunner.hasPermission() }
@@ -264,82 +328,117 @@ class MainActivity : ComponentActivity() {
                     )
                 },
             ) { insets ->
-                when (page) {
-                    Page.Apps -> LiquidListPage(
-                        contentPadding = insets,
+                Box(Modifier.fillMaxSize().padding(insets)) {
+                    AnimatedContent(
+                        targetState = page,
                         modifier = Modifier.fillMaxSize(),
-                    ) {
-                        item {
-                            AppsHeader(
+                        transitionSpec = {
+                            (fadeIn(tween(240, easing = EaseOut)) +
+                                slideInVertically(tween(240, easing = EaseOut)) { 18 }) togetherWith
+                                fadeOut(tween(150, easing = EaseIn))
+                        },
+                        label = "page",
+                    ) { current ->
+                        when (current) {
+                            Page.Apps -> LiquidListPage(
+                                contentPadding = PaddingValues(bottom = 12.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                item {
+                                    AppsHeader(
+                                        available = available,
+                                        permitted = permitted,
+                                        count = entries.size,
+                                        error = error,
+                                        loading = loading,
+                                        busy = busy,
+                                        canClear = entries.isNotEmpty() && !dismissing,
+                                        filter = filter,
+                                        showSearch = showSearch,
+                                        query = query,
+                                        onQuery = { query = it },
+                                        onFilter = { filter = it },
+                                        onGrant = { requestShizuku() },
+                                        onOpenShizuku = { openShizuku() },
+                                        onRefresh = { refresh() },
+                                        onClearAll = { clearAll() },
+                                    )
+                                }
+                                if (loading && entries.isEmpty() && error == null) {
+                                    items(4, key = { "skeleton-$it" }) { SkeletonRow() }
+                                } else if (!loading && shown.isEmpty()) {
+                                    item {
+                                        if (entries.isEmpty()) {
+                                            EmptyApps(
+                                                title = if (error == null) "没有正在运行的用户应用" else "暂时无法读取后台",
+                                                body = error
+                                                    ?: "点刷新再查一次。这里只列出用户应用，不显示系统服务。",
+                                            )
+                                        } else {
+                                            FilterEmpty { filter = "all"; query = "" }
+                                        }
+                                    }
+                                }
+                                itemsIndexed(shown, key = { _, entry -> entry.packageName }) { index, entry ->
+                                    AppRow(
+                                        entry = entry,
+                                        index = index,
+                                        enabled = !busy && !loading && !dismissing,
+                                        peeling = entry.packageName in peeling,
+                                        fadingOut = dismissing,
+                                        fresh = entry.packageName !in introduced,
+                                        onIntroduced = { introduced = introduced + entry.packageName },
+                                        onPeeled = {
+                                            if (entry.packageName in peeling) {
+                                                peeling = peeling - entry.packageName
+                                                entries = entries.filterNot { it.packageName == entry.packageName }
+                                            }
+                                        },
+                                        onClear = { clearOne(entry) },
+                                    )
+                                }
+                            }
+                            Page.Quick -> QuickPage(
                                 available = available,
                                 permitted = permitted,
-                                count = entries.size,
-                                error = error,
-                                loading = loading,
-                                busy = busy,
-                                canClear = entries.isNotEmpty(),
-                                filter = filter,
-                                showSearch = showSearch,
-                                query = query,
-                                onQuery = { query = it },
-                                onFilter = { filter = it },
+                                notif = notif,
+                                onNotif = { next ->
+                                    if (!next) {
+                                        val manager = getSystemService(android.app.NotificationManager::class.java)
+                                        manager?.cancel(NotificationHelper.NOTIFICATION_ID)
+                                        notif = false
+                                        toast("已关闭通知栏快捷")
+                                    } else if (Build.VERSION.SDK_INT >= 33 &&
+                                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else if (NotificationHelper.showShortcut(this@MainActivity)) {
+                                        notif = true
+                                        toast("通知栏快捷已开启")
+                                    } else {
+                                        toast("无法创建通知")
+                                    }
+                                },
+                                onTile = { addQuickSettingsTile() },
                                 onGrant = { requestShizuku() },
                                 onOpenShizuku = { openShizuku() },
-                                onRefresh = { refresh() },
-                                onClearAll = { clearAll() },
+                            )
+                            Page.About -> AboutPage(
+                                diffusion = diffusion,
+                                haptics = haptics,
+                                onDiffusion = { diffusion = it },
+                                onHaptics = { haptics = it },
+                                onSite = { openWebsite() },
                             )
                         }
-                        if (!loading && shown.isEmpty()) {
-                            item {
-                                Text(
-                                    if (entries.isEmpty()) {
-                                        error?.let { "请确认 Shizuku 正在运行且已授权，然后点“刷新后台列表”重试。" }
-                                            ?: "当前没有检测到正在运行的后台用户应用。"
-                                    } else {
-                                        "没有符合筛选的应用。"
-                                    },
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        items(shown, key = { it.packageName }) { entry ->
-                            AppRow(entry, enabled = !busy && !loading) { clearOne(entry) }
-                        }
                     }
-                    Page.Quick -> QuickPage(
-                        insets = insets,
-                        available = available,
-                        permitted = permitted,
-                        notif = notif,
-                        onNotif = { next ->
-                            if (!next) {
-                                val manager = getSystemService(android.app.NotificationManager::class.java)
-                                manager?.cancel(NotificationHelper.NOTIFICATION_ID)
-                                notif = false
-                                toast("已关闭通知栏快捷操作")
-                            } else if (Build.VERSION.SDK_INT >= 33 &&
-                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else if (NotificationHelper.showShortcut(this@MainActivity)) {
-                                notif = true
-                                toast("通知栏快捷清理已开启")
-                            } else {
-                                toast("无法创建通知栏快捷操作")
-                            }
+                    StatusToast(
+                        token = toastToken,
+                        text = toastText,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp).zIndex(2f),
+                        onDone = { token ->
+                            if (token == toastToken) toastText = ""
                         },
-                        onTile = { addQuickSettingsTile() },
-                        onGrant = { requestShizuku() },
-                        onOpenShizuku = { openShizuku() },
-                    )
-                    Page.About -> AboutPage(
-                        insets = insets,
-                        diffusion = diffusion,
-                        haptics = haptics,
-                        onDiffusion = { diffusion = it },
-                        onHaptics = { haptics = it },
-                        onSite = { openWebsite() },
                     )
                 }
             }
@@ -348,11 +447,11 @@ class MainActivity : ComponentActivity() {
 
     private fun requestShizuku() {
         if (!ShizukuRunner.binderAvailable()) {
-            toast("请先打开 Shizuku 并启动服务")
+            toast("请先启动 Shizuku")
             return
         }
         if (ShizukuRunner.hasPermission()) {
-            toast("Shizuku 已有权限")
+            toast("已有 Shizuku 权限")
             return
         }
         ShizukuRunner.requestPermission()
@@ -386,27 +485,36 @@ class MainActivity : ComponentActivity() {
         onRefresh: () -> Unit,
         onClearAll: () -> Unit,
     ) {
+        val animatedCount by animateIntAsState(
+            targetValue = count,
+            animationSpec = tween(durationMillis = 1200, easing = ExpoOut),
+            label = "runningCount",
+        )
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("SHIZUKU · 后台进程管理", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-            Text("软件后台", style = MaterialTheme.typography.headlineLarge)
+            Text("软件后台", color = Ink, style = MaterialTheme.typography.headlineLarge)
             Text(
                 "查看正在运行的用户应用，并按需结束进程。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = InkSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             LiquidPane(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (available) "Shizuku：服务已连接" else "Shizuku：尚未启动或连接",
+                        if (available) "Shizuku 已连接" else "Shizuku 未连接",
                         color = if (available) Ok else Bad,
+                        maxLines = 1,
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        if (permitted) "权限：已授权，可读取后台进程并结束用户应用"
-                        else "权限：未授权。请在 Shizuku 服务运行后点下方授权按钮。",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (permitted) "已授权，可以结束用户应用" else "未授权。先启动 Shizuku，再点请求授权。",
+                        color = InkSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -428,16 +536,20 @@ class MainActivity : ComponentActivity() {
             }
             Text(
                 when {
-                    loading -> "正在读取后台应用…"
-                    error != null -> "暂时无法读取后台应用\n$error"
-                    else -> "正在运行 $count 个用户应用"
+                    loading && count == 0 -> "正在读取后台应用"
+                    error != null && count == 0 -> "暂时无法读取后台应用"
+                    else -> "正在运行 $animatedCount 个用户应用"
                 },
-                color = if (error != null && !loading) Bad else MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.titleMedium,
+                color = if (error != null && count == 0 && !loading) Bad else Ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             )
             Text(
-                "仅结束用户安装的应用进程；不会清除应用数据或卸载应用。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "只结束进程，不清除数据，也不卸载。",
+                color = InkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
             )
             LiquidButton(
@@ -462,18 +574,25 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxWidth(),
                 height = 40.dp,
             )
-            if (showSearch) {
+            AnimatedVisibility(
+                visible = showSearch,
+                enter = expandVertically(tween(220, easing = EaseOut)) + fadeIn(tween(180, easing = EaseOut)),
+                exit = shrinkVertically(tween(150, easing = EaseIn)) + fadeOut(tween(120, easing = EaseIn)),
+            ) {
                 LiquidPane(Modifier.fillMaxWidth()) {
                     BasicTextField(
                         value = query,
                         onValueChange = onQuery,
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = Ink,
+                            fontFeatureSettings = "tnum",
+                        ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         decorationBox = { inner ->
                             if (query.isEmpty()) {
-                                Text("搜索应用或包名", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("搜索应用或包名", color = InkSecondary, maxLines = 1)
                             }
                             inner()
                         },
@@ -484,34 +603,89 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun AppRow(entry: BackgroundApps.Entry, enabled: Boolean, onClear: () -> Unit) {
+    private fun AppRow(
+        entry: BackgroundApps.Entry,
+        index: Int,
+        enabled: Boolean,
+        peeling: Boolean,
+        fadingOut: Boolean,
+        fresh: Boolean,
+        onIntroduced: () -> Unit,
+        onPeeled: () -> Unit,
+        onClear: () -> Unit,
+    ) {
         val bitmap = remember(entry.packageName) {
             entry.icon.toBitmap(128, 128).asImageBitmap()
         }
-        LiquidPane(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        val appear = remember { Animatable(0f) }
+        val peel = remember { Animatable(0f) }
+        val fade by animateFloatAsState(
+            targetValue = if (fadingOut) 1f else 0f,
+            animationSpec = tween(durationMillis = 160, easing = EaseIn),
+            label = "rowFade",
+        )
+        LaunchedEffect(entry.packageName) {
+            if (!fresh) {
+                appear.snapTo(1f)
+                return@LaunchedEffect
+            }
+            onIntroduced()
+            delay((index.coerceAtMost(6) * 40).toLong())
+            appear.animateTo(1f, tween(durationMillis = 200, easing = EaseOut))
+        }
+        LaunchedEffect(peeling) {
+            if (!peeling) return@LaunchedEffect
+            peel.animateTo(1f, tween(durationMillis = 180, easing = EaseIn))
+            onPeeled()
+        }
+        val motion = Modifier.layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val left = (placeable.height * (1f - peel.value)).roundToInt()
+            layout(placeable.width, left) { placeable.place(0, 0) }
+        }.graphicsLayer {
+            val shown = appear.value * (1f - peel.value) * (1f - fade)
+            alpha = shown
+            translationY = (1f - appear.value) * 6.dp.toPx() - peel.value * 8.dp.toPx()
+            translationX = peel.value * 18.dp.toPx()
+            rotationZ = -3.2f * peel.value
+            scaleX = 1f - 0.04f * peel.value
+            scaleY = (0.96f + 0.04f * appear.value) * (1f - 0.04f * peel.value)
+            transformOrigin = TransformOrigin(0.92f, 0.15f)
+        }
+        LiquidPane(
+            motion
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+        ) {
             Row(
-                Modifier.fillMaxWidth().padding(10.dp),
+                Modifier.fillMaxWidth().padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(
                     bitmap,
                     contentDescription = null,
-                    modifier = Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)),
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)),
                 )
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        entry.label,
+                        color = Ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                     Text(
                         entry.packageName,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     )
                 }
                 LiquidButton(
                     title = "清理",
                     onClick = onClear,
-                    enabled = enabled,
+                    enabled = enabled && !peeling,
                     size = GlassButtonSize.Small,
                 )
             }
@@ -520,7 +694,6 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun QuickPage(
-        insets: androidx.compose.foundation.layout.PaddingValues,
         available: Boolean,
         permitted: Boolean,
         notif: Boolean,
@@ -530,46 +703,48 @@ class MainActivity : ComponentActivity() {
         onOpenShizuku: () -> Unit,
     ) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insets).padding(16.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("快捷", style = MaterialTheme.typography.headlineLarge)
+            Text("快捷", color = Ink, style = MaterialTheme.typography.headlineLarge)
             Text(
                 "通知栏可以留一颗清理按钮，快速设置可以加「清理后台」磁贴。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = InkSecondary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
             LiquidPane(Modifier.fillMaxWidth()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(16.dp),
+                    Modifier.fillMaxWidth().padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("通知栏快捷操作", style = MaterialTheme.typography.titleMedium)
+                        Text("通知栏快捷操作", color = Ink, maxLines = 1, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "在通知栏快速结束正在运行的用户应用，不清除数据。",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            "在通知栏结束正在运行的用户应用，不清除数据。",
+                            color = InkSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    LiquidSwitch(
-                        checked = notif,
-                        onCheckedChange = onNotif,
-                        modifier = Modifier,
-                    )
+                    LiquidSwitch(checked = notif, onCheckedChange = onNotif)
                 }
             }
             LiquidButton(title = "添加快速设置磁贴", onClick = onTile, modifier = Modifier.fillMaxWidth())
             LiquidPane(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (available) "Shizuku：服务已连接" else "Shizuku：尚未启动或连接",
+                        if (available) "Shizuku 已连接" else "Shizuku 未连接",
                         color = if (available) Ok else Bad,
+                        maxLines = 1,
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        if (permitted) "权限：已授权，可读取后台进程并结束用户应用"
-                        else "权限：未授权。请在 Shizuku 服务运行后点下方授权按钮。",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (permitted) "已授权，可以结束用户应用" else "未授权。先启动 Shizuku，再点请求授权。",
+                        color = InkSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     LiquidButton(
                         title = "请求 Shizuku 授权",
@@ -586,7 +761,6 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AboutPage(
-        insets: androidx.compose.foundation.layout.PaddingValues,
         diffusion: Float,
         haptics: Boolean,
         onDiffusion: (Float) -> Unit,
@@ -594,31 +768,126 @@ class MainActivity : ComponentActivity() {
         onSite: () -> Unit,
     ) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insets).padding(16.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("关于", style = MaterialTheme.typography.headlineLarge)
-            Text("软件后台 1.1.0", style = MaterialTheme.typography.titleMedium)
+            Text("关于", color = Ink, style = MaterialTheme.typography.headlineLarge)
             Text(
-                "清理使用 Shizuku UserService，以 Shell 权限调用 am force-stop。只处理正在运行的用户应用和用户更新过的系统应用，并排除自己。不会清除数据或卸载。需要 Android 12 或更新版本，以及 arm64 设备。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "软件后台 1.1.1",
+                color = Ink,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            )
+            Text(
+                "清理使用 Shizuku，只对正在运行的用户应用执行 force-stop。不清除数据，也不卸载。需要 Android 12 或更新版本，以及 arm64 设备。",
+                color = InkSecondary,
             )
             LiquidPane(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("玻璃扩散", style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("玻璃扩散", color = Ink, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "这块滑杆来自 LiquidDroid，会改变整页液态玻璃的扩散。",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "偏低时玻璃更薄，背后的颜色更清楚；偏高会变雾。",
+                        color = InkSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
                     LiquidSlider(value = diffusion, onValueChange = onDiffusion, valueRange = 0f..1f)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("触感", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Text("触感", modifier = Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.titleMedium)
                         LiquidSwitch(checked = haptics, onCheckedChange = onHaptics)
                     }
                 }
             }
             LiquidButton(title = "打开 in.taoawa.me", onClick = onSite, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+private fun shortStatus(value: String): String {
+    val line = value.lineSequence().first().trim().ifEmpty { "清理完成" }
+    return if (line.length <= 42) line else line.take(41) + "…"
+}
+
+@Composable
+private fun StatusToast(token: Int, text: String, modifier: Modifier, onDone: (Int) -> Unit) {
+    LaunchedEffect(token, text) {
+        if (text.isEmpty()) return@LaunchedEffect
+        delay(3500)
+        onDone(token)
+    }
+    var held by remember { mutableStateOf("") }
+    if (text.isNotEmpty()) held = text
+    AnimatedVisibility(
+        visible = text.isNotEmpty(),
+        modifier = modifier,
+        enter = fadeIn(tween(180, easing = EaseOut)) + slideInVertically(tween(180, easing = EaseOut)) { -it / 2 },
+        exit = fadeOut(tween(140, easing = EaseIn)),
+    ) {
+        LiquidPane {
+            Text(
+                if (text.isNotEmpty()) text else held,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                color = Ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyApps(title: String, body: String) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(16.dp).clip(CircleShape).background(InkSecondary))
+        }
+        Text(title, color = Ink, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+        Text(body, color = InkSecondary, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun FilterEmpty(onReset: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "没有符合筛选的应用",
+            modifier = Modifier.weight(1f),
+            color = InkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        LiquidButton(title = "显示全部", onClick = onReset, size = GlassButtonSize.Small)
+    }
+}
+
+@Composable
+private fun SkeletonRow() {
+    val band by rememberInfiniteTransition(label = "skeleton").animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.62f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1200), RepeatMode.Reverse),
+        label = "band",
+    )
+    LiquidPane(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).graphicsLayer { alpha = band }) {
+        Row(
+            Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.10f)))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.height(16.dp).width(120.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.12f)))
+                Box(Modifier.height(12.dp).width(180.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.08f)))
+            }
+            Box(Modifier.height(32.dp).width(64.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.10f)))
         }
     }
 }
