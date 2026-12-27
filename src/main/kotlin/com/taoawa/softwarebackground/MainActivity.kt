@@ -374,8 +374,7 @@ class MainActivity : ComponentActivity() {
                                         if (entries.isEmpty()) {
                                             EmptyApps(
                                                 title = if (error == null) "没有正在运行的用户应用" else "暂时无法读取后台",
-                                                body = error
-                                                    ?: "点刷新再查一次。这里只列出用户应用，不显示系统服务。",
+                                                body = error,
                                             )
                                         } else {
                                             FilterEmpty { filter = "all"; query = "" }
@@ -497,14 +496,7 @@ class MainActivity : ComponentActivity() {
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("SHIZUKU · 后台进程管理", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             Text("软件后台", color = Ink, style = MaterialTheme.typography.headlineLarge)
-            Text(
-                "查看正在运行的用户应用，并按需结束进程。",
-                color = InkSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
             LiquidPane(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -512,13 +504,6 @@ class MainActivity : ComponentActivity() {
                         color = if (available) Ok else Bad,
                         maxLines = 1,
                         style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        if (permitted) "已授权，可以结束用户应用" else "未授权。先启动 Shizuku，再点请求授权。",
-                        color = InkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LiquidButton(
@@ -548,13 +533,15 @@ class MainActivity : ComponentActivity() {
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             )
-            Text(
-                if (!error.isNullOrBlank()) error else "只结束进程，不清除数据，也不卸载。",
-                color = if (!error.isNullOrBlank()) Bad else InkSecondary,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            if (!error.isNullOrBlank()) {
+                Text(
+                    error,
+                    color = Bad,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             LiquidButton(
                 title = "一键清理全部后台应用",
                 onClick = onClearAll,
@@ -710,27 +697,18 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("快捷", color = Ink, style = MaterialTheme.typography.headlineLarge)
-            Text(
-                "通知栏可以留一颗清理按钮，快速设置可以加「清理后台」磁贴。",
-                color = InkSecondary,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
             LiquidPane(Modifier.fillMaxWidth()) {
                 Row(
                     Modifier.fillMaxWidth().padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("通知栏快捷操作", color = Ink, maxLines = 1, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "在通知栏结束正在运行的用户应用，不清除数据。",
-                            color = InkSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
+                    Text(
+                        "通知栏快捷操作",
+                        modifier = Modifier.weight(1f),
+                        color = Ink,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                     LiquidSwitch(checked = notif, onCheckedChange = onNotif)
                 }
             }
@@ -742,12 +720,6 @@ class MainActivity : ComponentActivity() {
                         color = if (available) Ok else Bad,
                         maxLines = 1,
                         style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        if (permitted) "已授权，可以结束用户应用" else "未授权。先启动 Shizuku，再点请求授权。",
-                        color = InkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     LiquidButton(
                         title = "请求 Shizuku 授权",
@@ -776,22 +748,13 @@ class MainActivity : ComponentActivity() {
         ) {
             Text("关于", color = Ink, style = MaterialTheme.typography.headlineLarge)
             Text(
-                "软件后台 1.1.2",
+                "软件后台 1.1.3",
                 color = Ink,
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-            )
-            Text(
-                "清理使用 Shizuku，只对正在运行的用户应用执行 force-stop。不清除数据，也不卸载。需要 Android 12 或更新版本，以及 arm64 设备。",
-                color = InkSecondary,
             )
             LiquidPane(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("玻璃扩散", color = Ink, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "偏低时玻璃更薄，背后的颜色更清楚；偏高会变雾。",
-                        color = InkSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                     LiquidSlider(value = diffusion, onValueChange = onDiffusion, valueRange = 0f..1f)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("触感", modifier = Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.titleMedium)
@@ -838,7 +801,7 @@ private fun StatusToast(token: Int, text: String, modifier: Modifier, onDone: (I
 }
 
 @Composable
-private fun EmptyApps(title: String, body: String) {
+private fun EmptyApps(title: String, body: String?) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -851,7 +814,9 @@ private fun EmptyApps(title: String, body: String) {
             Box(Modifier.size(16.dp).clip(CircleShape).background(InkSecondary))
         }
         Text(title, color = Ink, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
-        Text(body, color = InkSecondary, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+        if (!body.isNullOrBlank()) {
+            Text(body, color = InkSecondary, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
