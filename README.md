@@ -1,6 +1,6 @@
 # 软件后台
 
-最近更新：1.1.1（界面细则）。源码在 `main`，安装包在 [Release apk-v1.1.1](https://github.com/taocatawa/software-background/releases/tag/apk-v1.1.1)。
+最近更新：1.1.2（授权后可以读取并结束用户应用）。源码在 `main`，安装包在 [Release apk-v1.1.2](https://github.com/taocatawa/software-background/releases/tag/apk-v1.1.2)。
 
 依赖 Shizuku 的 Android 后台应用管理器。列出正在运行的用户应用，可逐个结束，也可一键清理；同时提供通知栏操作按钮和快速设置磁贴。
 
@@ -8,7 +8,7 @@
 
 ## 下载
 
-- APK：[软件后台 1.1.1（versionCode 5）](https://github.com/taocatawa/software-background/releases/tag/apk-v1.1.1)
+- APK：[软件后台 1.1.2（versionCode 6）](https://github.com/taocatawa/software-background/releases/tag/apk-v1.1.2)
 - 仅 **arm64**、**Android 12（API 31）及以上**。LiquidDroid 的玻璃渲染库只提供 arm64。
 - 此 APK 为可调试的本地签名测试构建。若已安装 1.0.2 且签名不同，需要先卸载再安装。
 

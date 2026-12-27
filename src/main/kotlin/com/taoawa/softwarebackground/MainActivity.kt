@@ -185,6 +185,7 @@ class MainActivity : ComponentActivity() {
         var dismissing by remember { mutableStateOf(false) }
         var peeling by remember { mutableStateOf(setOf<String>()) }
         var introduced by remember { mutableStateOf(setOf<String>()) }
+        var refreshGen by remember { mutableIntStateOf(0) }
         var notif by rememberSaveable { mutableStateOf(false) }
 
         val notifPermission = rememberLauncherForActivityResult(
@@ -203,11 +204,13 @@ class MainActivity : ComponentActivity() {
         }
 
         fun refresh() {
-            if (loading) return
+            val generation = refreshGen + 1
+            refreshGen = generation
             loading = true
             error = null
             val previous = entries
             BackgroundApps.load(this) { loaded, failure ->
+                if (generation != refreshGen) return@load
                 loading = false
                 val message = failure?.trim()?.takeIf { it.isNotEmpty() }
                 if (message != null && loaded.isEmpty() && previous.isNotEmpty()) {
@@ -546,9 +549,9 @@ class MainActivity : ComponentActivity() {
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             )
             Text(
-                "只结束进程，不清除数据，也不卸载。",
-                color = InkSecondary,
-                maxLines = 1,
+                if (!error.isNullOrBlank()) error else "只结束进程，不清除数据，也不卸载。",
+                color = if (!error.isNullOrBlank()) Bad else InkSecondary,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -773,7 +776,7 @@ class MainActivity : ComponentActivity() {
         ) {
             Text("关于", color = Ink, style = MaterialTheme.typography.headlineLarge)
             Text(
-                "软件后台 1.1.1",
+                "软件后台 1.1.2",
                 color = Ink,
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             )

@@ -56,24 +56,33 @@ final class BackgroundApps {
             }
             Thread worker = new Thread(() -> {
                 try {
-                    List<ApplicationInfo> installed = installedUserAppInfos(app);
-                    String[] names = new String[installed.size()];
-                    int[] uids = new int[installed.size()];
-                    for (int i = 0; i < installed.size(); i++) {
-                        names[i] = installed.get(i).packageName;
-                        uids[i] = installed.get(i).uid;
+                    String ps = section(result.stdout, "PS");
+                    String packages = section(result.stdout, "PKGS");
+                    if (ps.isEmpty() || packages.isEmpty()) {
+                        postLoaded(callback, Collections.emptyList(), "Shizuku 已授权，但返回的应用列表不完整。请再点一次刷新。");
+                        return;
                     }
-                    Set<String> active = ProcessMatcher.runningPackages(result.stdout, names, uids, app.getPackageName());
+                    List<ProcessMatcher.ManagedApp> managed = ProcessMatcher.managedApps(packages);
+                    String[] names = new String[managed.size()];
+                    int[] uids = new int[managed.size()];
+                    for (int i = 0; i < managed.size(); i++) {
+                        names[i] = managed.get(i).packageName;
+                        uids[i] = managed.get(i).uid;
+                    }
+                    Set<String> active = ProcessMatcher.runningPackages(ps, names, uids, app.getPackageName());
                     PackageManager pm = app.getPackageManager();
                     List<Entry> running = new ArrayList<>();
-                    for (ApplicationInfo info : installed) {
-                        if (!active.contains(info.packageName)) continue;
+                    for (ProcessMatcher.ManagedApp info : managed) {
+                        if (!active.contains(info.packageName) || info.packageName.equals(app.getPackageName())) continue;
+                        String label = info.packageName;
+                        Drawable icon = pm.getDefaultActivityIcon();
                         try {
-                            CharSequence label = pm.getApplicationLabel(info);
-                            Drawable icon = pm.getApplicationIcon(info);
-                            running.add(new Entry(info.packageName,
-                                    label == null ? info.packageName : label.toString(), info.uid, icon));
-                        } catch (RuntimeException ignored) { }
+                            ApplicationInfo applicationInfo = pm.getApplicationInfo(info.packageName, 0);
+                            CharSequence resolved = pm.getApplicationLabel(applicationInfo);
+                            if (resolved != null && resolved.length() > 0) label = resolved.toString();
+                            icon = pm.getApplicationIcon(applicationInfo);
+                        } catch (RuntimeException | PackageManager.NameNotFoundException ignored) { }
+                        running.add(new Entry(info.packageName, label, info.uid, icon));
                     }
                     Collections.sort(running, Comparator.comparing((Entry entry) -> entry.label.toLowerCase())
                             .thenComparing(entry -> entry.packageName));
@@ -87,21 +96,7 @@ final class BackgroundApps {
     }
 
     static void clearAll(Context context, ShizukuRunner.Callback callback) {
-        Context app = context.getApplicationContext();
-        new Thread(() -> {
-            try {
-                List<ApplicationInfo> installed = installedUserAppInfos(app);
-                String[] names = new String[installed.size()];
-                int[] uids = new int[installed.size()];
-                for (int i = 0; i < installed.size(); i++) {
-                    names[i] = installed.get(i).packageName;
-                    uids[i] = installed.get(i).uid;
-                }
-                ShizukuRunner.execute(app, BackgroundUserService.OP_CLEAR_RUNNING, names, uids, callback);
-            } catch (RuntimeException e) {
-                postResult(callback, ShizukuRunner.Result.failure("读取用户应用列表失败：" + safeMessage(e)));
-            }
-        }, "software-background-clear-all").start();
+        ShizukuRunner.execute(context.getApplicationContext(), BackgroundUserService.OP_CLEAR_RUNNING, null, null, callback);
     }
 
     static void clearOne(Context context, Entry entry, ShizukuRunner.Callback callback) {
@@ -111,6 +106,17 @@ final class BackgroundApps {
         }
         ShizukuRunner.execute(context, BackgroundUserService.OP_FORCE_STOP,
                 new String[]{entry.packageName}, null, callback);
+    }
+
+    private static String section(String stdout, String name) {
+        if (stdout == null) return "";
+        String start = "###" + name + "\n";
+        int from = stdout.indexOf(start);
+        if (from < 0) return "";
+        from += start.length();
+        int next = stdout.indexOf("\n###", from);
+        if (next < 0) return stdout.substring(from).trim();
+        return stdout.substring(from, next).trim();
     }
 
     private static void postLoaded(LoadCallback callback, List<Entry> entries, String error) {

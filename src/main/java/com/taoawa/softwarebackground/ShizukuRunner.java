@@ -3,6 +3,7 @@ package com.taoawa.softwarebackground;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.ServiceConnection;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.IBinder;
@@ -84,10 +85,13 @@ final class ShizukuRunner {
         }
 
         ComponentName component = new ComponentName(context, BackgroundUserService.class);
+        ApplicationInfo info = context.getApplicationInfo();
+        boolean debuggable = (info.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(component)
                 .tag("software-background-user-service")
-                .version(2)
+                .version(6)
                 .daemon(false)
+                .debuggable(debuggable)
                 .processNameSuffix("software-background");
         AtomicBoolean completed = new AtomicBoolean(false);
         final Runnable[] timeoutHolder = new Runnable[1];

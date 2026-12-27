@@ -26,8 +26,8 @@ public final class BackgroundUserService extends Binder {
     static final int OP_LIST = 1;
     static final int OP_FORCE_STOP = 2;
     static final int OP_CLEAR_RUNNING = 3;
-    private static final int MAX_OUTPUT_BYTES = 32768;
-    private static final int COMMAND_TIMEOUT_MS = 10000;
+    private static final int MAX_OUTPUT_BYTES = 256 * 1024;
+    private static final int COMMAND_TIMEOUT_MS = 15000;
     private static final String SELF = "com.taoawa.softwarebackground";
     private static final Pattern PACKAGE_NAME = Pattern.compile("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+");
     private final long startedAt = SystemClock.elapsedRealtime();
@@ -78,34 +78,63 @@ public final class BackgroundUserService extends Binder {
             return new Result(-1, "", "", "Shizuku UserService UID=" + uid + "; expected shell UID 2000 or root UID 0");
         }
         if (operation == OP_LIST) {
-            return listProcesses();
+            return listProcesses().asResult();
         }
         if (operation == OP_FORCE_STOP) {
             if (!validPackages(packages)) return new Result(-1, "", "", "Invalid package list");
             return forceStopPackages(packages);
         }
         if (operation == OP_CLEAR_RUNNING) {
-            if (!validPackages(packages) || uids == null || uids.length != packages.length) {
-                return new Result(-1, "", "", "Invalid app identity list");
+            Snapshot snapshot = listProcesses();
+            if (!snapshot.error.isEmpty()) return snapshot.asResult();
+            java.util.List<ProcessMatcher.ManagedApp> apps = ProcessMatcher.managedApps(snapshot.packages);
+            String[] names = new String[apps.size()];
+            int[] ids = new int[apps.size()];
+            for (int i = 0; i < apps.size(); i++) {
+                names[i] = apps.get(i).packageName;
+                ids[i] = apps.get(i).uid;
             }
-            Result snapshot = listProcesses();
-            if (snapshot.exitCode != 0) return snapshot;
-            Set<String> running = ProcessMatcher.runningPackages(snapshot.stdout, packages, uids, SELF);
+            Set<String> running = ProcessMatcher.runningPackages(snapshot.processes, names, ids, SELF);
             return forceStopPackages(running.toArray(new String[0]));
         }
         return new Result(-1, "", "", "Unsupported operation");
     }
 
-    private static Result listProcesses() {
-        Result detailed = run(new String[]{"/system/bin/ps", "-A", "-o", "UID,NAME"}, COMMAND_TIMEOUT_MS);
-        if (usableProcessList(detailed)) return detailed;
+    private static Snapshot listProcesses() {
+        Result processes = run(new String[]{"/system/bin/ps", "-A", "-o", "USER,NAME"}, COMMAND_TIMEOUT_MS);
+        if (!usableProcessList(processes)) {
+            processes = run(new String[]{"/system/bin/ps", "-A", "-o", "UID,NAME"}, COMMAND_TIMEOUT_MS);
+        }
+        if (!usableProcessList(processes)) {
+            processes = run(new String[]{"/system/bin/ps", "-A"}, COMMAND_TIMEOUT_MS);
+        }
+        if (!usableProcessList(processes)) {
+            return Snapshot.failure("无法读取进程列表。请确认 Shizuku 以无线调试或 Root 启动后再刷新。");
+        }
+        Result packages = run(new String[]{"/system/bin/pm", "list", "packages", "-U", "-f"}, COMMAND_TIMEOUT_MS);
+        if (!usableProcessList(packages)) {
+            packages = run(new String[]{"/system/bin/cmd", "package", "list", "packages", "-U", "-f"}, COMMAND_TIMEOUT_MS);
+        }
+        if (!usableProcessList(packages)) {
+            return Snapshot.failure("无法读取已安装应用。Shizuku 已授权，但 pm 没有返回结果。");
+        }
+        return new Snapshot(processes.stdout, packages.stdout, "");
+    }
 
-        Result compatible = run(new String[]{"/system/bin/ps", "-A"}, COMMAND_TIMEOUT_MS);
-        if (usableProcessList(compatible)) return compatible;
-
-        String detail = "ps -A -o UID,NAME failed: " + firstNonempty(detailed.error, detailed.stderr, "no output")
-                + "; ps -A failed: " + firstNonempty(compatible.error, compatible.stderr, "no output");
-        return new Result(compatible.exitCode, compatible.stdout, compatible.stderr, detail);
+    private static final class Snapshot {
+        final String processes;
+        final String packages;
+        final String error;
+        Snapshot(String processes, String packages, String error) {
+            this.processes = processes == null ? "" : processes;
+            this.packages = packages == null ? "" : packages;
+            this.error = error == null ? "" : error;
+        }
+        static Snapshot failure(String error) { return new Snapshot("", "", error); }
+        Result asResult() {
+            if (!error.isEmpty()) return new Result(-1, "", "", error);
+            return new Result(0, "###PS\n" + processes + "\n###PKGS\n" + packages, "", "");
+        }
     }
 
     private static boolean usableProcessList(Result result) {
